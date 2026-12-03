@@ -4,5 +4,5 @@ This fork of Meta’s SAM 3D Body includes the CPU inference patch. [Original RE
 
 ## Setup
 
-- Python virtual environment and CPU-only inference with DINOv3 or ViT-H. [CPU-only setup guide](docs/cpu-inference.md)
-- Conda environment and demo integrations. [General installation guide](INSTALL.md)
+- [CPU Inference setup guide](docs/cpu-inference.md)
+- [Conda setup for Meta’s Python demo](INSTALL.md)
