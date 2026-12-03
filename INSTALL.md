@@ -1,5 +1,7 @@
 # Installation Guide for SAM 3D Body
 
+For CPU-only inference with DINOv3 or ViT-H, follow the [CPU inference setup guide](docs/cpu-inference.md).
+
 ## Setup Python Environment
 
 ### 1. Create and Activate Environment
