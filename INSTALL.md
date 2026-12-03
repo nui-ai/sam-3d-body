@@ -1,6 +1,6 @@
 # Installation Guide for SAM 3D Body
 
-For CPU-only inference with the Python estimator, start with the standalone [CPU-only setup guide](docs/cpu-inference.md). It creates a Python virtual environment and installs the CPU dependencies.
+For CPU-only inference with the Python estimator, start with the standalone [CPU-only setup guide](cpu-inference-setup.md). It creates a Python virtual environment and installs the CPU dependencies.
 
 The steps below create a Conda environment for the demo and its integrations.
 

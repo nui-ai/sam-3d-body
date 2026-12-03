@@ -1,10 +1,10 @@
 # CPU-only setup for SAM 3D Body
 
-Start at step 1 for a complete CPU-only setup. Step 2 creates and activates a Python 3.11 virtual environment before you install the dependencies.
+This guide covers setting up SAM 3D Body for CPU inference and validating the setup by generating a full-body mesh from a sample image.
 
 DINOv3 and ViT-H both passed the full CPU inference smoke test below. The fork's `main` branch already includes the CPU device patch. [Upstream PR #81](https://github.com/facebookresearch/sam-3d-body/pull/81)
 
-The general installation guide is a separate setup that uses a Conda environment for the demo. It covers CUDA-enabled PyTorch. CUDA inference on this fork remains unverified. [General installation guide](../INSTALL.md)
+The general installation guide is a separate setup that uses a Conda environment for the demo. It covers CUDA-enabled PyTorch. CUDA inference on this fork remains unverified. [General installation guide](INSTALL.md)
 
 ## 1. Clone the fork
 
@@ -74,3 +74,5 @@ result, = estimator.process_one_image(image, bboxes=box, inference_type="full")
 print(estimator.device, result["pred_vertices"].shape)
 PY
 ```
+
+Use this CPU setup with the SAM 3D Body Application to record webcam clips and review the inferred mesh and landmarks. [SAM 3D Body Application](https://github.com/nui-ai/sam-3d-body-application)
