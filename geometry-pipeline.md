@@ -1,6 +1,6 @@
-# How SAM 3D Body places a mesh in 3D
+# Geometry pipeline
 
-This document explains how Meta’s SAM 3D Body model learns to reconstruct a person and estimate their position relative to a camera. It follows those estimates to the 2D overlay in our SAM 3D Body Application, which lives in the sibling `nui-ai/sam-3d-body-application` repository. The goal is to identify where calibration can change the predicted geometry, camera depth, and image alignment.
+This document explains how Meta’s SAM 3D Body model learns to estimate a person’s 3D pose, shape, and position relative to the camera. It follows the predicted mesh and landmarks through to the 2D overlay in our sibling `nui-ai/sam-3d-body-application` repository and shows where camera calibration can affect the result.
 
 ## Table of contents
 
@@ -8,6 +8,7 @@ This document explains how Meta’s SAM 3D Body model learns to reconstruct a pe
 - [Camera inputs for inference](#camera-inputs-for-inference)
 - [Mesh geometry and camera placement](#mesh-geometry-and-camera-placement)
 - [Projection in Meta’s demo and our application](#projection-in-metas-demo-and-our-application)
+- [Where each calibration parameter is used](#where-each-calibration-parameter-is-used)
 - [Hand size and camera calibration](#hand-size-and-camera-calibration)
 - [Upstream model card and notebook](#upstream-model-card-and-notebook)
 
@@ -19,9 +20,11 @@ During training, the network learns to predict rig parameters and keypoint locat
 
 ## Camera inputs for inference
 
-Camera intrinsics describe how points in camera coordinates map to pixels. The camera matrix contains the focal lengths in pixels and the principal point, which is where the optical axis meets the image. `SAM3DBodyEstimator` can receive the matrix through `cam_int`, obtain it from a field-of-view estimator such as MoGe 2, or use a default based on image dimensions. The default uses the image center as the principal point and the image diagonal as the focal length. [Estimator camera input](sam_3d_body/sam_3d_body_estimator.py#L163) · [Default intrinsics](sam_3d_body/data/utils/prepare_batch.py#L63)
+Camera intrinsics describe how points in camera coordinates map to pixels. The $3 \times 3$ camera matrix $K$ contains the horizontal and vertical focal lengths $f_x$ and $f_y$ in pixels, and the principal point $(c_x, c_y)$ where the optical axis meets the image.
 
-Meta’s command-line demo in `demo.py` configures ViTDet and MoGe 2 by default. ViTDet finds person boxes, and MoGe 2 estimates the camera intrinsics. Our SAM 3D Body Application calls the same estimator with a full webcam frame and its default configuration, which uses the frame as the person box and the default camera matrix. [Demo configuration](demo.py#L134-L152) · [Estimator input handling](sam_3d_body/sam_3d_body_estimator.py#L107-L126) · [Application inference](https://github.com/nui-ai/sam-3d-body-application/blob/main/src/sam_worker.py#L58-L92)
+`SAM3DBodyEstimator` puts the camera matrix in `batch["cam_int"]` before running the body or hand decoders. For one image, `cam_int` takes a tensor of shape `[1, 3, 3]` in the pixel coordinates of the full frame passed to the estimator. The decoder maps crop pixels back into that frame to compute their viewing rays. If the caller omits the matrix, the estimator can obtain one from a field-of-view estimator or use the image diagonal as the focal length and the image center as the principal point. [Estimator camera input](sam_3d_body/sam_3d_body_estimator.py#L163-L185) · [Crop rays](sam_3d_body/models/meta_arch/sam3d_body.py#L1027-L1055) · [Default intrinsics](sam_3d_body/data/utils/prepare_batch.py#L63)
+
+Meta’s command-line demo in `demo.py` configures ViTDet and MoGe 2 by default. ViTDet finds person boxes. MoGe 2 estimates camera intrinsics, and the adapter converts the estimate to pixels and copies the vertical focal length to both axes. Our SAM 3D Body Application calls the same estimator with a full webcam frame and its default configuration, which uses the frame as the person box and the default camera matrix. [Demo configuration](demo.py#L134-L152) · [MoGe adapter](tools/build_fov_estimator.py#L39-L49) · [Estimator input handling](sam_3d_body/sam_3d_body_estimator.py#L107-L126) · [Application inference](https://github.com/nui-ai/sam-3d-body-application/blob/main/src/sam_worker.py#L58-L92)
 
 Meta describes MoGe 2 as an example field-of-view estimator for inference. For the 3D datasets in its new-dataset evaluation, Meta supplies ground-truth camera intrinsics. [Paper §8](https://arxiv.org/html/2602.15989#S8)
 
@@ -43,11 +46,30 @@ Both entry points call `SAM3DBodyEstimator.process_one_image` to get the mesh ve
 
 In `nui-ai/sam-3d-body-application`, the Rust application sends each recorded webcam JPEG to a Python subprocess that runs the estimator on CPU. The subprocess adds `pred_cam_t` to the mesh vertices, divides their horizontal and vertical coordinates by depth, multiplies by the focal length, and adds the image center. It shades the projected triangles and sends the overlay and the model’s projected 2D landmarks back to Rust for display. [Application subprocess](https://github.com/nui-ai/sam-3d-body-application/blob/main/src/inference.rs#L343-L365) · [Application mesh projection](https://github.com/nui-ai/sam-3d-body-application/blob/main/src/sam_worker.py#L32-L92)
 
-The mesh overlay in our application and the estimator’s final full-body landmark projection both use one focal length and the image center. If the supplied camera matrix has different horizontal and vertical focal lengths or an off-center principal point, the decoders can use those values during inference. Drawing the overlay and landmarks with that calibration would require both final projections to use those values as well. [Final landmark projection](sam_3d_body/models/meta_arch/sam3d_body.py#L1627) · [Application mesh projection](https://github.com/nui-ai/sam-3d-body-application/blob/main/src/sam_worker.py#L32-L45)
+## Where each calibration parameter is used
+
+The shared calibration discussion lists the focal lengths, principal point, lens distortion, and camera pose relative to the room. The distinction for our pipeline is between the camera matrix used during the fit and the simpler projection used to draw the final overlay. [Indoor Camera Calibration for SAM 3D Body](https://chatgpt.com/share/6b10dfd4-d7a0-83ed-a14c-f7e44d10f396)
+
+| Calibration parameter | Body and hand inference | Final full-body landmarks and application mesh overlay |
+| --- | --- | --- |
+| Horizontal focal length $f_x$ | Scales the horizontal viewing rays and crop conditioning, sets camera depth, and scales horizontal coordinates during intermediate projection. | The estimator exports $f_x$ as `focal_length`. Both image axes use it. |
+| Vertical focal length $f_y$ | Scales the vertical viewing rays and vertical coordinates during intermediate projection. | The vertical axis uses the exported $f_x$. |
+| Principal point $(c_x, c_y)$ | Sets the origin for viewing rays and the offset in intermediate projection. With `USE_INTRIN_CENTER`, it also sets the reference for crop offsets and lateral camera translation. | Both paths use the image center. |
+| Skew between image axes | The intermediate projection multiplies normalized 3D points by the full matrix $K$, which includes any skew term. The ray calculation uses the diagonal focal lengths and principal point. | Both paths use zero skew. |
+| Radial and tangential lens distortion | Correct the image pixels before supplying the pinhole camera matrix to the estimator. | Draw on the corrected frame, or map the mesh overlay and landmarks back to the distorted source frame. |
+| Camera pose relative to the room | The estimator predicts the position of the person relative to the camera as `pred_cam_t`. A room-relative camera pose belongs to a world-coordinate transform. | Both paths project directly from camera coordinates. |
+
+The DINOv3 and ViT-H checkpoints used by the application set `USE_INTRIN_CENTER: true`. Turning that setting off changes the crop offsets and lateral camera translation to use the image center. The viewing rays and intermediate projection still use the supplied principal point. [DINOv3 configuration](https://huggingface.co/facebook/sam-3d-body-dinov3/blob/main/model_config.yaml#L36-L37) · [ViT-H configuration](https://huggingface.co/facebook/sam-3d-body-vith/blob/main/model_config.yaml#L36-L37) · [Decoder conditioning](sam_3d_body/models/meta_arch/sam3d_body.py#L245-L281) · [Camera head](sam_3d_body/models/heads/camera_head.py#L81-L108) · [Matrix projection](sam_3d_body/models/modules/geometry_utils.py#L201-L214)
+
+The final landmark projection runs after the model merges hand refinements into the body rig. To draw the full calibration consistently, both this projection and the application’s mesh projection would need to use the supplied matrix. [Final landmark projection](sam_3d_body/models/meta_arch/sam3d_body.py#L1627) · [Application mesh projection](https://github.com/nui-ai/sam-3d-body-application/blob/main/src/sam_worker.py#L32-L45)
+
+Lens distortion coefficients describe how the recorded image departs from the pinhole projection. For a distorted webcam image, undistort the frame before inference and use the camera matrix for the corrected frame, including any crop or resize. When the application displays the original recording, map the mesh overlay and landmark pixels back to the source frame. [OpenCV camera calibration and undistortion](https://docs.opencv.org/4.x/dc/dbb/tutorial_py_calibration.html)
 
 ## Hand size and camera calibration
 
 The body decoder predicts an initial full-body rig and locates each hand in the person crop. The hand decoder processes crops from those boxes using the same camera matrix as the body decoder. Before merging the refined wrist and finger pose, hand scale, and shape parameters, the model checks the crop size, whether the projected hand landmarks fit inside the crop, and whether the two decoders agree on the wrist position and angle. [Hand crops](sam_3d_body/models/meta_arch/sam3d_body.py#L1226-L1283) · [Hand refinement checks](sam_3d_body/models/meta_arch/sam3d_body.py#L1295-L1383) · [Rig updates](sam_3d_body/models/meta_arch/sam3d_body.py#L1541-L1595)
+
+The left-hand pass flips the image and hand box horizontally and passes a copy of the original camera matrix to the hand decoder. An off-center horizontal principal point would move with that flip, but this path uses the original $c_x$ value. [Left-hand crop and camera matrix](sam_3d_body/models/meta_arch/sam3d_body.py#L1236-L1247)
 
 Meta’s demo can use a different person crop from our application, which can change where the body decoder places the hand boxes. A different camera matrix changes the viewing rays the decoders receive and the projected wrist and finger positions used in the refinement checks. Either change can influence which hand parameters go into the final rig. [Hand box coordinates](sam_3d_body/models/meta_arch/sam3d_body.py#L1683-L1719) · [Hand refinement checks](sam_3d_body/models/meta_arch/sam3d_body.py#L1295-L1383)
 

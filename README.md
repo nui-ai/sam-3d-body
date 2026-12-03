@@ -9,4 +9,4 @@ This fork of Meta’s SAM 3D Body includes the CPU inference patch. [Original RE
 
 ## Model geometry
 
-[How SAM 3D Body places a mesh in 3D](sam-3d-body-positioning.md)
+[Geometry pipeline](geometry-pipeline.md)
