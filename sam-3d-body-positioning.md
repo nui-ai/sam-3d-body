@@ -1,0 +1,52 @@
+# How SAM 3D Body places a mesh in 3D
+
+This document explains how SAM 3D Body learns to reconstruct a person and estimate their position relative to a camera, then follows those estimates through the 2D overlay in the SAM 3D Body Application. It traces where camera calibration can change the predicted body and hand geometry, their depth, and their alignment with the recorded image.
+
+## Table of contents
+
+- [Training targets and supervision](#training-targets-and-supervision)
+- [Camera inputs for inference](#camera-inputs-for-inference)
+- [Mesh geometry and camera placement](#mesh-geometry-and-camera-placement)
+- [Projection in the application](#projection-in-the-application)
+- [Hand size and camera calibration](#hand-size-and-camera-calibration)
+- [Upstream model card and notebook](#upstream-model-card-and-notebook)
+
+## Training targets and supervision
+
+Meta represents the person with the Momentum Human Rig (MHR), a parametric model that generates a mesh and skeleton from pose, shape, and scale parameters. To create training targets for single images, Meta started from a rig estimate and optimized it so its projected landmarks fit 595 detected 2D points, while pose and shape priors kept the fit anatomically plausible. For multi-view recordings, Meta triangulated 3D keypoints from synchronized cameras and used them to fit the rig across views and frames. Synthetic images supplied known rig parameters. [Paper §§6–7](https://arxiv.org/html/2602.15989#S6)
+
+During training, the network learns to predict rig parameters and keypoint locations. The paper describes losses on pose and shape, 2D landmarks in the image crop, and 3D landmarks expressed relative to the pelvis for the body or the wrist for the hand. Centering the 3D landmarks at a joint lets that loss supervise the geometry within the body or hand independently of its position relative to the camera. The paper leaves direct supervision of absolute camera translation unspecified. [Paper §4](https://arxiv.org/html/2602.15989#S4)
+
+## Camera inputs for inference
+
+Camera intrinsics describe how points in camera coordinates map to pixels. The camera matrix contains the focal lengths in pixels and the principal point, which is the pixel location where the optical axis meets the image. The estimator accepts this matrix through `cam_int`. It can obtain the matrix from a field-of-view estimator such as MoGe 2 or use a default based on the image dimensions. The application currently sends the full webcam frame and uses the default, which places the principal point at the image center and takes the image diagonal as the focal length. [Estimator camera input](sam_3d_body/sam_3d_body_estimator.py#L163) · [Default intrinsics](sam_3d_body/data/utils/prepare_batch.py#L63) · [Application inference](https://github.com/nui-ai/sam-3d-body-application/blob/main/src/sam_worker.py#L58-L92)
+
+Meta describes MoGe 2 as an example field-of-view estimator for inference. For the 3D datasets in its new-dataset evaluation, Meta supplies ground-truth camera intrinsics. [Paper §8](https://arxiv.org/html/2602.15989#S8)
+
+## Mesh geometry and camera placement
+
+The body and hand decoders receive image features and information about how the crop sits in the original image. The model uses the camera matrix to express the crop position and size relative to focal length and to derive viewing rays, which describe the directions from the camera to image pixels. These inputs can influence the estimated pose and shape. In full inference, the model merges accepted hand refinements into the body rig and regenerates the mesh vertices and 3D landmarks. [Decoder conditioning](sam_3d_body/models/meta_arch/sam3d_body.py#L245) · [Viewing rays](sam_3d_body/models/meta_arch/sam3d_body.py#L1027) · [Final rig reconstruction](sam_3d_body/models/meta_arch/sam3d_body.py#L1550)
+
+The camera head predicts an apparent scale and lateral offsets from the body decoder’s output. It converts these values to `pred_cam_t`, the translation that places the rig relative to the camera. For depth, the code uses the horizontal focal length $f_x$, crop size $b$, predicted camera scale $s$, and a fixed head factor $k$. [Camera head](sam_3d_body/models/heads/camera_head.py#L81)
+
+$$
+t_z = \frac{2 f_x}{b s k + \varepsilon}
+$$
+
+With the other terms fixed, a longer focal length places the rig farther away. Adding the translation to a predicted vertex or landmark gives that point in camera coordinates. [Camera translation](sam_3d_body/models/heads/camera_head.py#L84)
+
+## Projection in the application
+
+The application’s Python worker places the mesh vertices in camera space by adding `pred_cam_t`. It divides the horizontal and vertical coordinates by depth, multiplies by the focal length, and adds the image center. The worker shades the projected triangles and sends that overlay and the model’s projected 2D landmarks to the Rust application. [Application mesh projection](https://github.com/nui-ai/sam-3d-body-application/blob/main/src/sam_worker.py#L32-L72)
+
+Both the application’s mesh overlay and SAM 3D Body’s final full-body landmark projection use one focal length and the image center. The camera matrix can contain different horizontal and vertical focal lengths and a principal point away from the center. The decoder uses those intrinsics, and projecting with them would require both final projection paths to use the same matrix. [Final landmark projection](sam_3d_body/models/meta_arch/sam3d_body.py#L1627) · [Application mesh projection](https://github.com/nui-ai/sam-3d-body-application/blob/main/src/sam_worker.py#L32-L45)
+
+## Hand size and camera calibration
+
+In issue #148, the projected hand mesh and fingertip landmarks fall short of the photographed fingertips. If the hand is closer to the camera than the torso, a focal-length error can change their apparent size ratio even when much of the body aligns. An underestimated hand size or a different finger pose within the rig can produce a similar overlay. [Reported hand-size mismatch](https://github.com/facebookresearch/sam-3d-body/issues/148) · [Camera depth calculation](sam_3d_body/models/heads/camera_head.py#L81)
+
+Rerunning inference on the same frame with a fixed checkpoint and crop can show how changing the intrinsics affects the overlay. A 3D reference would let us check the estimated hand dimensions and depth separately.
+
+## Upstream model card and notebook
+
+The model card lists the output fields, including `pred_vertices`, `pred_keypoints_3d`, `pred_keypoints_2d`, and `pred_cam_t`. The demo notebook shows how to run inference and render the result. [Model card](https://huggingface.co/facebook/sam-3d-body-dinov3#output-format) · [Upstream demo notebook at the fork point](https://github.com/facebookresearch/sam-3d-body/blob/b5c765a0d89d789985e186d396315e7590887b94/notebook/demo_human.ipynb)

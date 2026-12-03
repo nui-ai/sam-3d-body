@@ -6,3 +6,7 @@ This fork of Meta’s SAM 3D Body includes the CPU inference patch. [Original RE
 
 - [CPU Inference setup guide](docs/cpu-inference.md)
 - [Conda setup for Meta’s Python demo](INSTALL.md)
+
+## Model geometry
+
+[How SAM 3D Body places a mesh in 3D](sam-3d-body-positioning.md)
