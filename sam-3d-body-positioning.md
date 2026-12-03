@@ -27,7 +27,7 @@ Meta describes MoGe 2 as an example field-of-view estimator for inference. For t
 
 ## Mesh geometry and camera placement
 
-The body and hand decoders receive image features and information about how the crop sits in the original image. The model uses the camera matrix to express the crop position and size relative to focal length and to derive viewing rays, which describe the directions from the camera to image pixels. These inputs can influence the estimated pose and shape. In full inference, the model merges accepted hand refinements into the body rig and regenerates the mesh vertices and 3D landmarks. [Decoder conditioning](sam_3d_body/models/meta_arch/sam3d_body.py#L245) · [Viewing rays](sam_3d_body/models/meta_arch/sam3d_body.py#L1027) · [Final rig reconstruction](sam_3d_body/models/meta_arch/sam3d_body.py#L1550)
+The body and hand decoders receive image features and information about how the crop sits in the original image. The model uses the camera matrix to express the crop position and size relative to focal length and to derive viewing rays, which describe the directions from the camera to image pixels. These inputs can influence the estimated pose and shape. [Decoder conditioning](sam_3d_body/models/meta_arch/sam3d_body.py#L245) · [Viewing rays](sam_3d_body/models/meta_arch/sam3d_body.py#L1027)
 
 The camera head predicts an apparent scale and lateral offsets from the body decoder’s output. It converts these values to `pred_cam_t`, the translation that places the rig relative to the camera. For depth, the code uses the horizontal focal length $f_x$, crop size $b$, predicted camera scale $s$, and a fixed head factor $k$. [Camera head](sam_3d_body/models/heads/camera_head.py#L81)
 
@@ -47,9 +47,15 @@ The mesh overlay in our application and the estimator’s final full-body landma
 
 ## Hand size and camera calibration
 
-In issue #148, the projected hand mesh and fingertip landmarks fall short of the photographed fingertips. If the hand is closer to the camera than the torso, a focal-length error can change their apparent size ratio even when much of the body aligns. An underestimated hand size or a different finger pose within the rig can produce a similar overlay. [Reported hand-size mismatch](https://github.com/facebookresearch/sam-3d-body/issues/148) · [Camera depth calculation](sam_3d_body/models/heads/camera_head.py#L81)
+The body decoder predicts an initial full-body rig and locates each hand in the person crop. The hand decoder processes crops from those boxes using the same camera matrix as the body decoder. Before merging the refined wrist and finger pose, hand scale, and shape parameters, the model checks the crop size, whether the projected hand landmarks fit inside the crop, and whether the two decoders agree on the wrist position and angle. [Hand crops](sam_3d_body/models/meta_arch/sam3d_body.py#L1226-L1283) · [Hand refinement checks](sam_3d_body/models/meta_arch/sam3d_body.py#L1295-L1383) · [Rig updates](sam_3d_body/models/meta_arch/sam3d_body.py#L1541-L1595)
 
-Rerunning inference on the same frame with a fixed checkpoint and crop can show how changing the intrinsics affects the overlay. A 3D reference would let us check the estimated hand dimensions and depth separately.
+Meta’s demo can use a different person crop from our application, which can change where the body decoder places the hand boxes. A different camera matrix changes the viewing rays the decoders receive and the projected wrist and finger positions used in the refinement checks. Either change can influence which hand parameters go into the final rig. [Hand box coordinates](sam_3d_body/models/meta_arch/sam3d_body.py#L1683-L1719) · [Hand refinement checks](sam_3d_body/models/meta_arch/sam3d_body.py#L1295-L1383)
+
+MHR generates the palm and finger surfaces from the final rig and derives the 3D landmarks from its vertices and joints. An underestimated hand size can therefore move both the mesh outline and the landmarks inward. [Final rig reconstruction](sam_3d_body/models/meta_arch/sam3d_body.py#L1597-L1624) · [MHR landmark mapping](sam_3d_body/models/heads/mhr_head.py#L227-L250)
+
+In issue #148, both the projected hand mesh and the fingertip landmarks fall short of the photographed fingertips. Camera calibration can affect this result through the rig prediction and through camera placement. If a hand is closer to the camera than the torso, a focal-length error can change their projected size ratio even when much of the body aligns. [Reported hand-size mismatch](https://github.com/facebookresearch/sam-3d-body/issues/148) · [Camera depth calculation](sam_3d_body/models/heads/camera_head.py#L81)
+
+Rerunning the same frame with a fixed checkpoint and person crop isolates the effect of changing the intrinsics on the overlay. A 3D reference would let us check the estimated hand dimensions and depth separately.
 
 ## Upstream model card and notebook
 
