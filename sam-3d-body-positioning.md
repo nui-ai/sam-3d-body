@@ -1,13 +1,13 @@
 # How SAM 3D Body places a mesh in 3D
 
-This document explains how SAM 3D Body learns to reconstruct a person and estimate their position relative to a camera, then follows those estimates through the 2D overlay in the SAM 3D Body Application. It traces where camera calibration can change the predicted body and hand geometry, their depth, and their alignment with the recorded image.
+This document explains how Meta’s SAM 3D Body model learns to reconstruct a person and estimate their position relative to a camera. It follows those estimates to the 2D overlay in our SAM 3D Body Application, which lives in the sibling `nui-ai/sam-3d-body-application` repository. The goal is to identify where calibration can change the predicted geometry, camera depth, and image alignment.
 
 ## Table of contents
 
 - [Training targets and supervision](#training-targets-and-supervision)
 - [Camera inputs for inference](#camera-inputs-for-inference)
 - [Mesh geometry and camera placement](#mesh-geometry-and-camera-placement)
-- [Projection in the application](#projection-in-the-application)
+- [Projection in Meta’s demo and our application](#projection-in-metas-demo-and-our-application)
 - [Hand size and camera calibration](#hand-size-and-camera-calibration)
 - [Upstream model card and notebook](#upstream-model-card-and-notebook)
 
@@ -19,7 +19,9 @@ During training, the network learns to predict rig parameters and keypoint locat
 
 ## Camera inputs for inference
 
-Camera intrinsics describe how points in camera coordinates map to pixels. The camera matrix contains the focal lengths in pixels and the principal point, which is the pixel location where the optical axis meets the image. The estimator accepts this matrix through `cam_int`. It can obtain the matrix from a field-of-view estimator such as MoGe 2 or use a default based on the image dimensions. The application currently sends the full webcam frame and uses the default, which places the principal point at the image center and takes the image diagonal as the focal length. [Estimator camera input](sam_3d_body/sam_3d_body_estimator.py#L163) · [Default intrinsics](sam_3d_body/data/utils/prepare_batch.py#L63) · [Application inference](https://github.com/nui-ai/sam-3d-body-application/blob/main/src/sam_worker.py#L58-L92)
+Camera intrinsics describe how points in camera coordinates map to pixels. The camera matrix contains the focal lengths in pixels and the principal point, which is where the optical axis meets the image. `SAM3DBodyEstimator` can receive the matrix through `cam_int`, obtain it from a field-of-view estimator such as MoGe 2, or use a default based on image dimensions. The default uses the image center as the principal point and the image diagonal as the focal length. [Estimator camera input](sam_3d_body/sam_3d_body_estimator.py#L163) · [Default intrinsics](sam_3d_body/data/utils/prepare_batch.py#L63)
+
+Meta’s command-line demo in `demo.py` configures ViTDet and MoGe 2 by default. ViTDet finds person boxes, and MoGe 2 estimates the camera intrinsics. Our SAM 3D Body Application calls the same estimator with a full webcam frame and its default configuration, which uses the frame as the person box and the default camera matrix. [Demo configuration](demo.py#L134-L152) · [Estimator input handling](sam_3d_body/sam_3d_body_estimator.py#L107-L126) · [Application inference](https://github.com/nui-ai/sam-3d-body-application/blob/main/src/sam_worker.py#L58-L92)
 
 Meta describes MoGe 2 as an example field-of-view estimator for inference. For the 3D datasets in its new-dataset evaluation, Meta supplies ground-truth camera intrinsics. [Paper §8](https://arxiv.org/html/2602.15989#S8)
 
@@ -35,11 +37,13 @@ $$
 
 With the other terms fixed, a longer focal length places the rig farther away. Adding the translation to a predicted vertex or landmark gives that point in camera coordinates. [Camera translation](sam_3d_body/models/heads/camera_head.py#L84)
 
-## Projection in the application
+## Projection in Meta’s demo and our application
 
-The application’s Python worker places the mesh vertices in camera space by adding `pred_cam_t`. It divides the horizontal and vertical coordinates by depth, multiplies by the focal length, and adds the image center. The worker shades the projected triangles and sends that overlay and the model’s projected 2D landmarks to the Rust application. [Application mesh projection](https://github.com/nui-ai/sam-3d-body-application/blob/main/src/sam_worker.py#L32-L72)
+Both entry points call `SAM3DBodyEstimator.process_one_image` to get the mesh vertices, camera translation, focal length, and projected landmarks. Meta’s `demo.py` takes image files, passes the estimates to the repository’s `pyrender` visualization, and saves a composite image with landmarks, a mesh overlay, and a side view. [Estimator output](sam_3d_body/sam_3d_body_estimator.py#L191-L215) · [Demo output](demo.py#L86-L99) · [Demo visualization](tools/vis_utils.py#L94-L152)
 
-Both the application’s mesh overlay and SAM 3D Body’s final full-body landmark projection use one focal length and the image center. The camera matrix can contain different horizontal and vertical focal lengths and a principal point away from the center. The decoder uses those intrinsics, and projecting with them would require both final projection paths to use the same matrix. [Final landmark projection](sam_3d_body/models/meta_arch/sam3d_body.py#L1627) · [Application mesh projection](https://github.com/nui-ai/sam-3d-body-application/blob/main/src/sam_worker.py#L32-L45)
+In `nui-ai/sam-3d-body-application`, the Rust application sends each recorded webcam JPEG to a Python subprocess that runs the estimator on CPU. The subprocess adds `pred_cam_t` to the mesh vertices, divides their horizontal and vertical coordinates by depth, multiplies by the focal length, and adds the image center. It shades the projected triangles and sends the overlay and the model’s projected 2D landmarks back to Rust for display. [Application subprocess](https://github.com/nui-ai/sam-3d-body-application/blob/main/src/inference.rs#L343-L365) · [Application mesh projection](https://github.com/nui-ai/sam-3d-body-application/blob/main/src/sam_worker.py#L32-L92)
+
+The mesh overlay in our application and the estimator’s final full-body landmark projection both use one focal length and the image center. If the supplied camera matrix has different horizontal and vertical focal lengths or an off-center principal point, the decoders can use those values during inference. Drawing the overlay and landmarks with that calibration would require both final projections to use those values as well. [Final landmark projection](sam_3d_body/models/meta_arch/sam3d_body.py#L1627) · [Application mesh projection](https://github.com/nui-ai/sam-3d-body-application/blob/main/src/sam_worker.py#L32-L45)
 
 ## Hand size and camera calibration
 
