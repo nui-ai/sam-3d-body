@@ -1,6 +1,8 @@
-# Set up SAM 3D Body for CPU inference
+# CPU-only setup for SAM 3D Body
 
-Use this guide to install the Python estimator, download the DINOv3 and ViT-H checkpoints, and verify that full inference returns a mesh on CPU. This fork includes the CPU device changes from [upstream PR #81](https://github.com/facebookresearch/sam-3d-body/pull/81).
+This guide sets up the Python estimator with CPU-only PyTorch. DINOv3 and ViT-H both passed the full CPU inference smoke test below. The fork's `main` branch already includes the CPU device patch. [Upstream PR #81](https://github.com/facebookresearch/sam-3d-body/pull/81)
+
+The general installation guide covers Conda, the demo, and CUDA-enabled PyTorch. CUDA inference on this fork remains unverified. [General installation guide](../INSTALL.md)
 
 ## 1. Clone the fork
 

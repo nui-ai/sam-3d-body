@@ -1,6 +1,6 @@
 # Installation Guide for SAM 3D Body
 
-For CPU-only inference with DINOv3 or ViT-H, follow the [CPU inference setup guide](docs/cpu-inference.md).
+The steps below cover the general Conda and demo setup. For a tested Python estimator setup with CPU-only PyTorch and the DINOv3 or ViT-H checkpoint, see the [CPU-only setup guide](docs/cpu-inference.md).
 
 ## Setup Python Environment
 
@@ -13,7 +13,9 @@ conda activate sam_3d_body
 
 ### 2. Install PyTorch
 
-Please install PyTorch following the [official instructions](https://pytorch.org/get-started/locally/).
+For CUDA inference, choose a CUDA-enabled PyTorch build. [PyTorch installation instructions](https://pytorch.org/get-started/locally/)
+
+The demo selects CUDA when PyTorch reports it is available. The patch sends ray grids and joint indices to the model's device. For CUDA batches, it uses PyTorch's current CUDA device, so placing the model on a different GPU can cause a device mismatch. CUDA inference on this fork remains unverified. [Demo device selection](demo.py#L38) · [CPU device patch](https://github.com/facebookresearch/sam-3d-body/pull/81)
 
 ### 3. Install Python Dependencies
 
